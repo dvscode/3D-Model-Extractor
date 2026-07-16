@@ -1,0 +1,33 @@
+{
+  "version": "0.2",
+  "language": "en",
+  "words": [
+    "aquasecurity",
+    "Basis",
+    "clamav",
+    "clamscan",
+    "devtools",
+    "Dmitry",
+    "esbuild",
+    "freshclam",
+    "gltf",
+    "GLTF",
+    "icvr",
+    "JSZip",
+    "KTX",
+    "metalness",
+    "misconfig",
+    "roughness",
+    "mrdoob",
+    "puppeteer",
+    "Stolyarov",
+    "Stuk",
+    "threejs",
+    "vulns"
+  ],
+  "ignorePaths": [
+    "node_modules/**",
+    "dist/**",
+    "package-lock.json"
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "name": "3d-model-extractor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chrome extension to locate three.js canvases and export loaded objects to GLB/OBJ with UVs and textures.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Dmitry Stolyarov <dmitrys@icvr.io>",
+  "keywords": [
+    "chrome-extension",
+    "threejs",
+    "gltf",
+    "glb",
+    "obj",
+    "3d",
+    "exporter"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "icons": "node gen-icons.mjs",
+    "verify": "node test/verify.mjs",
+    "verify:ui": "node test/verify-ui.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "puppeteer-core": "^23.11.1"
+  },
+  "dependencies": {
+    "jszip": "^3.10.1",
+    "three": "^0.185.0"
+  }
+}

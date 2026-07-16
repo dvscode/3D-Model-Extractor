@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>three.js Test Scene — 3D Model Extractor</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0f1113; color: #e6e8ea;
+    font: 13px/1.5 -apple-system, Segoe UI, Roboto, sans-serif; overflow: hidden; }
+  /* Viewport starts at a quarter of the screen (half width × half height), centered. */
+  #app { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 50vw; height: 50vh; border: 1px solid #2a2d33; border-radius: 10px;
+    overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  #app.fs { top: 0; left: 0; transform: none; width: 100vw; height: 100vh;
+    border: 0; border-radius: 0; box-shadow: none; }
+  canvas { display: block; }
+  #fsBtn { position: absolute; top: 8px; right: 8px; z-index: 5; width: 32px; height: 32px;
+    flex: none; padding: 0; font-size: 15px; line-height: 1; background: rgba(20,22,26,.8);
+    border: 1px solid #33363d; border-radius: 7px; backdrop-filter: blur(6px); }
+  #panel { position: fixed; top: 12px; left: 12px; z-index: 10; background: rgba(20,22,26,.92);
+    border: 1px solid #2a2d33; border-radius: 10px; padding: 12px 14px; width: 300px;
+    backdrop-filter: blur(6px); }
+  #panel h1 { font-size: 14px; margin: 0 0 8px; }
+  #panel p { margin: 6px 0; color: #9aa0aa; font-size: 12px; }
+  .drop { border: 1.5px dashed #3a4048; border-radius: 8px; padding: 14px; text-align: center;
+    color: #8b909a; cursor: pointer; margin: 8px 0; transition: .15s; }
+  .drop.over { border-color: #16d6c6; color: #16d6c6; background: rgba(22,214,198,.08); }
+  .row { display: flex; gap: 8px; margin-top: 8px; }
+  button { flex: 1; background: #24262b; color: #e6e8ea; border: 1px solid #33363d;
+    border-radius: 7px; padding: 7px; cursor: pointer; font-size: 12px; }
+  button:hover { background: #2f323a; }
+  code { background: #24262b; padding: 1px 5px; border-radius: 4px; font-size: 11px; }
+  #status { margin-top: 8px; font-size: 11px; color: #5fd39a; min-height: 14px; }
+  #status.err { color: #ff8b8b; }
+  a { color: #16d6c6; }
+</style>
+<!-- three.js + addon loaders from CDN, resolved via import map -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.185.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.185.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app"><button id="fsBtn" title="Toggle fullscreen (F)">⛶</button></div>
+<div id="panel">
+  <h1>🧊 three.js Test Scene</h1>
+  <p>A textured demo cube is loaded so you can test right away.
+     Drop your own <b>model + textures</b> to replace it.</p>
+  <div class="drop" id="drop">
+    Drop model here<br>
+    <small>.glb .gltf .obj (+.mtl) .fbx + image textures</small>
+  </div>
+  <div class="row">
+    <button id="pick">Choose files…</button>
+    <button id="reset">Reset demo</button>
+  </div>
+  <p>Auto-loads <code>./models/model.glb</code> if present.</p>
+  <div id="status"></div>
+  <input type="file" id="file" multiple accept=".glb,.gltf,.obj,.mtl,.fbx,.bin,image/*" style="display:none" />
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+
+const app = document.getElementById('app');
+const statusEl = document.getElementById('status');
+const setStatus = (m, err = false) => { statusEl.textContent = m; statusEl.className = err ? 'err' : ''; };
+
+// ---- Scene / renderer ----
+const scene = new THREE.Scene();
+scene.name = 'TestScene';
+scene.background = new THREE.Color(0x0f1113);
+
+const camera = new THREE.PerspectiveCamera(50, app.clientWidth / app.clientHeight, 0.01, 5000);
+camera.position.set(3, 2, 4);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.setSize(app.clientWidth, app.clientHeight);
+app.appendChild(renderer.domElement);
+
+// Size the renderer/camera to the #app container (not the window), so it works both at
+// the initial quarter-screen size and in fullscreen.
+function resize() {
+  const w = app.clientWidth, h = app.clientHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const dir = new THREE.DirectionalLight(0xffffff, 1.2);
+dir.position.set(5, 10, 7);
+scene.add(dir);
+const grid = new THREE.GridHelper(10, 10, 0x2a2d33, 0x1b1d21);
+grid.name = 'GridHelper';
+scene.add(grid);
+
+// Holds whatever model is currently loaded, so we can swap it out.
+let modelRoot = new THREE.Group();
+modelRoot.name = 'LoadedModel';
+scene.add(modelRoot);
+
+function clearModel() {
+  modelRoot.traverse((o) => {
+    if (o.geometry) o.geometry.dispose?.();
+    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose?.());
+  });
+  scene.remove(modelRoot);
+  modelRoot = new THREE.Group();
+  modelRoot.name = 'LoadedModel';
+  scene.add(modelRoot);
+}
+
+function frameObject(obj) {
+  const box = new THREE.Box3().setFromObject(obj);
+  if (box.isEmpty()) return;
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z) || 1;
+  controls.target.copy(center);
+  camera.position.copy(center).add(new THREE.Vector3(maxDim, maxDim * 0.7, maxDim * 1.4));
+  camera.near = maxDim / 100; camera.far = maxDim * 100; camera.updateProjectionMatrix();
+  controls.update();
+}
+
+// ---- Demo cube with a procedural (canvas) texture — no external asset needed ----
+function makeDemoTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#16d6c6'; ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#0f1113';
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++)
+    if ((x + y) % 2) ctx.fillRect(x * 32, y * 32, 32, 32);
+  ctx.fillStyle = '#ff8b3d'; ctx.font = 'bold 48px sans-serif';
+  ctx.textAlign = 'center'; ctx.fillText('UV', 128, 145);
+  const tex = new THREE.CanvasTexture(c);
+  tex.name = 'demo_checker';
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+function loadDemo() {
+  clearModel();
+  const geo = new THREE.BoxGeometry(1.5, 1.5, 1.5);
+  const mat = new THREE.MeshStandardMaterial({ map: makeDemoTexture(), roughness: 0.6, metalness: 0.1 });
+  mat.name = 'DemoMaterial';
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'DemoCube';
+  modelRoot.add(mesh);
+  frameObject(modelRoot);
+  setStatus('Demo cube loaded. Open the extension → pick this canvas → export DemoCube.');
+}
+
+// ---- Load user-provided files (drag-drop or picker) ----
+async function loadFiles(fileList) {
+  const files = [...fileList];
+  if (!files.length) return;
+  // Build a name -> objectURL map so loaders can resolve sibling textures/.bin/.mtl.
+  const urlMap = new Map();
+  for (const f of files) urlMap.set(f.name, URL.createObjectURL(f));
+  const findByExt = (exts) => files.find((f) => exts.some((e) => f.name.toLowerCase().endsWith(e)));
+
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((url) => {
+    const base = url.split('/').pop().split('\\').pop();
+    return urlMap.get(base) || url; // redirect any referenced asset to the dropped file
+  });
+
+  const model = findByExt(['.glb', '.gltf', '.obj', '.fbx']);
+  if (!model) { setStatus('No .glb/.gltf/.obj/.fbx found in dropped files.', true); return; }
+  setStatus('Loading ' + model.name + '…');
+  const url = urlMap.get(model.name);
+  const ext = model.name.toLowerCase().split('.').pop();
+
+  try {
+    let obj;
+    if (ext === 'glb' || ext === 'gltf') {
+      const gltf = await new GLTFLoader(manager).loadAsync(url);
+      obj = gltf.scene;
+    } else if (ext === 'fbx') {
+      obj = await new FBXLoader(manager).loadAsync(url);
+    } else if (ext === 'obj') {
+      const loader = new OBJLoader(manager);
+      const mtl = findByExt(['.mtl']);
+      if (mtl) {
+        const materials = await new MTLLoader(manager).loadAsync(urlMap.get(mtl.name));
+        materials.preload();
+        loader.setMaterials(materials);
+      }
+      obj = await loader.loadAsync(url);
+    }
+    clearModel();
+    obj.name = obj.name || model.name;
+    modelRoot.add(obj);
+    frameObject(modelRoot);
+    setStatus(`Loaded "${model.name}". Open the extension to export it.`);
+  } catch (err) {
+    console.error(err);
+    setStatus('Load failed: ' + err.message, true);
+  }
+}
+
+// Try to auto-load ./models/model.glb (requires serving over http).
+async function tryAutoLoad() {
+  try {
+    const res = await fetch('./models/model.glb', { method: 'HEAD' });
+    if (res.ok) {
+      const gltf = await new GLTFLoader().loadAsync('./models/model.glb');
+      clearModel();
+      gltf.scene.name = 'model.glb';
+      modelRoot.add(gltf.scene);
+      frameObject(modelRoot);
+      setStatus('Auto-loaded ./models/model.glb');
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+// ---- UI wiring ----
+const drop = document.getElementById('drop');
+const fileInput = document.getElementById('file');
+document.getElementById('pick').onclick = () => fileInput.click();
+document.getElementById('reset').onclick = loadDemo;
+fileInput.onchange = () => loadFiles(fileInput.files);
+drop.onclick = () => fileInput.click();
+['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', (e) => loadFiles(e.dataTransfer.files));
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
+
+// ---- Fullscreen toggle ----
+const fsBtn = document.getElementById('fsBtn');
+function toggleFullscreen() {
+  const on = app.classList.toggle('fs');
+  fsBtn.textContent = on ? '🗕' : '⛶';
+  fsBtn.title = on ? 'Exit fullscreen (F)' : 'Toggle fullscreen (F)';
+  resize();
+}
+fsBtn.onclick = toggleFullscreen;
+addEventListener('keydown', (e) => {
+  if (e.key === 'f' && !e.metaKey && !e.ctrlKey && !e.altKey && e.target === document.body) toggleFullscreen();
+});
+
+// ---- Render loop ----
+addEventListener('resize', resize);
+(function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+})();
+
+// Expose for debugging / manual poking from console.
+window.__TEST__ = { THREE, scene, camera, renderer };
+
+// Boot: auto-load a bundled model if served, else the demo cube.
+tryAutoLoad().then((ok) => { if (!ok) loadDemo(); });
+</script>
+</body>
+</html>

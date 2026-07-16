@@ -1,0 +1,49 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 6 * * 1' # weekly, Monday 06:00 UTC (catches newly-disclosed CVEs)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trivy:
+    name: Trivy scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Trivy filesystem scan (vulns, secrets, misconfig)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1' # fail the job on any CRITICAL/HIGH finding
+          skip-dirs: node_modules
+          format: table
+
+  clamav:
+    name: ClamAV scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Uses the official ClamAV image (ships with a bundled signature DB), so the scan
+      # still works even if freshclam is rate-limited on the runner. clamscan exits 1 on
+      # an infected file and 2 on error — either fails the job.
+      - name: ClamAV scan
+        run: |
+          docker run --rm --entrypoint sh \
+            -v "$GITHUB_WORKSPACE:/scan:ro" \
+            clamav/clamav:stable \
+            -c 'freshclam || true; clamscan --recursive --infected --exclude-dir="node_modules" /scan'
